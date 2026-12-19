@@ -1,0 +1,81 @@
+# docker compose up --build   ->  dashboard on http://localhost:8080
+#
+# Nine virtual devices (one container each, on an internal network with no route out) plus
+# LabPilot. Devices expose the firmware API on /api, the lab hardware on /_lab and fault
+# injection on /_harness (token-protected). LabPilot replays five earlier nights from the
+# simulator, runs tonight's suite with Robot Framework, and waits for you in the dashboard.
+#
+# Local model (optional):  docker compose --profile llm up --build
+#   then: docker compose exec ollama ollama pull gpt-oss:20b
+#   and set LABPILOT_MODEL=ollama:gpt-oss:20b and LABPILOT_PLANNER=hybrid in .env
+
+x-device: &device
+  build: .
+  image: labpilot:latest
+  command: ["labpilot", "device", "--host", "0.0.0.0", "--port", "8000"]
+  networks: [lab]
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/_lab/info', timeout=2)"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-device-env: &device-env
+  SEED: "6"
+  BOOT_SECONDS: "1.0"
+  HARNESS_TOKEN: ${HARNESS_TOKEN:-change-me}
+
+services:
+  device-01: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-01 } }
+  device-02: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-02 } }
+  device-03: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-03 } }
+  device-04: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-04 } }
+  device-05: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-05 } }
+  device-06: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-06 } }
+  device-07: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-07 } }
+  device-08: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-08 } }
+  device-09: { <<: *device, environment: { <<: *device-env, DEVICE_ID: device-09 } }
+
+  labpilot:
+    build: .
+    image: labpilot:latest
+    command: ["labpilot", "serve", "--host", "0.0.0.0", "--port", "8080", "--data", "/app/data",
+              "--fleet", "http://device-01:8000,http://device-02:8000,http://device-03:8000,http://device-04:8000,http://device-05:8000,http://device-06:8000,http://device-07:8000,http://device-08:8000,http://device-09:8000"]
+    environment:
+      HARNESS_TOKEN: ${HARNESS_TOKEN:-change-me}
+      LABPILOT_DEMO: "1"
+      LABPILOT_PLANNER: ${LABPILOT_PLANNER:-rules}
+      LABPILOT_MODEL: ${LABPILOT_MODEL:-}
+      OLLAMA_HOST: http://ollama:11434
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+    ports: ["8080:8080"]
+    volumes: ["labpilot-data:/app/data"]
+    networks: [lab, default]
+    depends_on:
+      device-01: { condition: service_healthy }
+      device-02: { condition: service_healthy }
+      device-03: { condition: service_healthy }
+      device-04: { condition: service_healthy }
+      device-05: { condition: service_healthy }
+      device-06: { condition: service_healthy }
+      device-07: { condition: service_healthy }
+      device-08: { condition: service_healthy }
+      device-09: { condition: service_healthy }
+
+  ollama:
+    profiles: [llm]
+    image: ollama/ollama:latest
+    volumes: ["ollama:/root/.ollama"]
+    networks: [default]
+
+networks:
+  lab:
+    internal: true  # devices have no route to the internet
+  default: {}
+
+volumes:
+  labpilot-data: {}
+  ollama: {}

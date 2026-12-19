@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "labpilot",
+      "runtimeExecutable": ".venv/bin/labpilot",
+      "runtimeArgs": ["serve", "--port", "8080", "--data", "data/dev"],
+      "port": 8080
+    }
+  ]
+}

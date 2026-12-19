@@ -1,0 +1,10 @@
+.venv
+.git
+data
+eval-results
+dashboard/node_modules
+dashboard/dist
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.claude

@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# LabPilot runtime data
+data/
+runs/
+eval-results/
+*.db
+*.db-shm
+*.db-wal
+
+# Robot Framework outputs written outside runs/
+output.xml
+log.html
+report.html
+
+# Dashboard
+dashboard/node_modules/
+dashboard/dist/
+
+# Local configuration
+.env
+.DS_Store
