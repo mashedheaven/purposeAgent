@@ -210,23 +210,61 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "pending_approvals": len(store.approvals(status="pending")),
         }
 
+    def device_row(lab: Lab, store: LabStore, d: str) -> dict:
+        try:
+            info = lab.client(d).lab("GET", "info")
+        except Exception as e:  # lab plane down
+            info = {"device_id": d, "error": str(e)}
+        st = store.device_state(d)
+        fw = (info.get("fw") or {}).get("build_id")
+        return {"device_id": d, "fw": fw, "role": "candidate" if fw == lab.candidate_build else
+                "base" if fw == lab.base_build else "other", "powered": info.get("powered"),
+                "booting": info.get("booting"), "uptime_s": info.get("uptime_s"),
+                "boot_count": info.get("boot_count"), "circuit": st["circuit"], "locked_by": st["locked_by"],
+                "note": st["note"], "failed_recoveries": st["failed_recoveries"],
+                "reset_reason": info.get("last_reset_reason")}
+
+    def lab_read(lab: Lab, d: str, path: str, **params) -> dict:
+        """Read-only lab-plane call; a dead plane becomes an error field, not a 500."""
+        try:
+            return lab.client(d).lab("GET", path, params=params or None)
+        except Exception as e:
+            return {"error": str(e)}
+
     @app.get("/api/devices")
     def devices():
         lab, store, _ = need_lab()
-        out = []
-        for d in lab.device_ids():
-            try:
-                info = lab.client(d).lab("GET", "info")
-            except Exception as e:  # lab plane down
-                info = {"device_id": d, "error": str(e)}
-            st = store.device_state(d)
-            fw = (info.get("fw") or {}).get("build_id")
-            out.append({"device_id": d, "fw": fw, "role": "candidate" if fw == lab.candidate_build else
-                        "base" if fw == lab.base_build else "other", "powered": info.get("powered"),
-                        "booting": info.get("booting"), "uptime_s": info.get("uptime_s"),
-                        "boot_count": info.get("boot_count"), "circuit": st["circuit"], "locked_by": st["locked_by"],
-                        "note": st["note"]})
-        return out
+        return [device_row(lab, store, d) for d in lab.device_ids()]
+
+    @app.get("/api/devices/{device_id}")
+    def device_detail(device_id: str, lines: int = 40):
+        """One device for the Fleet view: state, heap samples and the serial tail (untrusted device text)."""
+        lab, store, _ = need_lab()
+        if not lab.has_device(device_id):
+            raise HTTPException(404, "no such device")
+        serial = lab_read(lab, device_id, "serial", lines=max(1, min(lines, 200)))
+        incidents = [{"id": i["id"], "run_id": i["run_id"], "status": i["status"],
+                      "category": (i.get("verdict") or {}).get("category")}
+                     for i in store.incidents() if device_id in (i["cluster"].get("devices") or [])]
+        return {**device_row(lab, store, device_id), "memory": lab_read(lab, device_id, "memory"),
+                "serial": serial, "incidents": incidents[:5]}
+
+    @app.get("/api/devices/{device_id}/ping")
+    def device_ping(device_id: str):
+        lab, _, _ = need_lab()
+        if not lab.has_device(device_id):
+            raise HTTPException(404, "no such device")
+        return {"device_id": device_id, **lab_read(lab, device_id, "ping", count=5)}
+
+    @app.get("/api/firmware/commits")
+    def firmware_commits(good: str, bad: str):
+        """Commits in (good, bad], oldest first: the range a bisect walks."""
+        lab, _, _ = need_lab()
+        try:
+            commits = lab.repo.commits_between(good, bad)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from None
+        return [{"sha": c.sha, "index": c.index, "message": c.message, "author": c.author} for c in commits]
 
     @app.get("/api/runs/{run_id}")
     def run_detail(run_id: str):
@@ -242,6 +280,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                                  "build": r["build_id"]}
         return {"run": run, "devices": devices, "tests": [t for t in TEST_NAMES if matrix.get(t)], "matrix": matrix,
                 "quarantined": sorted(store.quarantined_tests())}
+
+    @app.get("/api/runs/{run_id}/timeline")
+    def run_timeline(run_id: str):
+        """The night at a glance: milestone events only, with payloads trimmed to what the timeline shows."""
+        _, store, _ = need_lab()
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "no such run")
+        keep = ("incident_opened", "approval_requested", "approval_decided", "security", "verdict")
+        out = [{"ts": run["created_at"], "kind": "run_started", "incident_id": None,
+                "devices": len((run.get("meta") or {}).get("devices") or [])}]
+        for e in store.events(run_id=run_id):
+            p = e["payload"] or {}
+            if e["kind"] in keep or (e["kind"] == "evidence" and p.get("tier", 0) >= 1 and p.get("ok")):
+                out.append({"ts": e["ts"], "kind": e["kind"], "incident_id": e["incident_id"],
+                            **{k: p[k] for k in ("tool", "action", "tier", "status", "by", "summary", "source")
+                               if k in p}, "category": (p.get("verdict") or {}).get("category")})
+        return out
 
     @app.post("/api/runs")
     def start_run(req: RunRequest):
