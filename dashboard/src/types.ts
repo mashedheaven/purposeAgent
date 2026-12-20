@@ -29,6 +29,69 @@ export interface Device {
   circuit: string;
   locked_by: string | null;
   note: string | null;
+  failed_recoveries: number;
+  reset_reason: string | null;
+}
+
+/** Lab-plane reads come back as data or as an error, never both. */
+export type LabRead<T> = T | { error: string };
+
+export interface DeviceDetail extends Device {
+  memory: LabRead<{ free_heap: number; min_free_heap: number; samples: { uptime_s: number; free: number }[] }>;
+  serial: LabRead<{ lines: string[]; seconds_since_last_line: number | null }>;
+  incidents: { id: string; run_id: string; status: string; category: Category | null }[];
+}
+
+export interface Ping {
+  device_id: string;
+  transmitted?: number;
+  received?: number;
+  loss_pct?: number;
+  rtt_ms_avg?: number | null;
+  error?: string;
+}
+
+export interface Commit {
+  sha: string;
+  index: number;
+  message: string;
+  author: string;
+}
+
+export interface TimelineEntry {
+  ts: number;
+  kind: string;
+  incident_id: string | null;
+  devices?: number;
+  tool?: string;
+  action?: string;
+  tier?: number;
+  status?: string;
+  by?: string;
+  summary?: string;
+  source?: string;
+  category?: Category | null;
+}
+
+export interface BisectStep {
+  build: string;
+  sha: string;
+  fails: boolean;
+  runs: boolean[];
+  endpoint?: boolean;
+}
+
+export interface Issue {
+  id: string;
+  title: string;
+  body: string;
+  labels: string[];
+  severity: string;
+  test: string | null;
+  incident_id: string | null;
+  evidence: string[];
+  created_at: number;
+  status: string;
 }
 
 export interface Failure {
@@ -107,6 +170,7 @@ export interface Approval {
   decided_at: number | null;
   decided_by: string | null;
   comment: string | null;
+  consumed_at?: number | null;
 }
 
 export interface Report {
@@ -125,7 +189,7 @@ export interface Report {
 }
 
 export interface RunDetail {
-  run: { id: string; label: string; meta: Record<string, any> };
+  run: { id: string; label: string; status: string; created_at: number; meta: Record<string, any> };
   devices: string[];
   tests: string[];
   matrix: Record<string, Record<string, { status: string; message: string; build: string }>>;
@@ -140,6 +204,6 @@ export interface Oversight {
   median_seconds_to_decision: number | null;
   decided_within_10s: number | null;
   security_events: { incident_id: string; ts: number; kind: string; [k: string]: any }[];
-  issues: { id: string; title: string; body: string; labels: string[]; severity: string; created_at: number }[];
+  issues: Issue[];
   quarantine: { test: string; reason: string; incident_id: string; created_at: number }[];
 }
